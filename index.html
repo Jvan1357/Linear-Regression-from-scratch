@@ -1,0 +1,104 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Train a regression on your CSV</title>
+<meta name="claude:search" content="Upload a CSV file, choose a numeric column, and train a linear regression with gradient descent in the browser. Shows test error against a baseline and lets you try predictions. A from-scratch regression trainer.">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3f4;--ink:#12303f;--sea:#0b7285;--pop:#c94f08;--line:#bfd0d6;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f222c;--ink:#e3eef1;--sea:#4dc3d4;--pop:#ff8a3d;--line:#2c4754}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f222c;--ink:#e3eef1;--sea:#4dc3d4;--pop:#ff8a3d;--line:#2c4754}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:32px 20px}h1{font-size:2rem;line-height:1.15}
+label{display:block;margin:12px 0;font-weight:600}
+input,select,button{display:block;width:100%;box-sizing:border-box;font:inherit;padding:8px;margin-top:4px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+button{background:var(--sea);color:var(--bg);font-weight:800;cursor:pointer;margin:12px 0}
+#pred{font-size:2.5rem;font-weight:800;color:var(--pop)}
+</style>
+<main>
+<h1>Train a linear regression on your own CSV</h1>
+<p>The first row must hold column names. Your file is read in your browser and isn’t sent anywhere.</p>
+<label>CSV file<input type="file" id="file" accept=".csv,text/csv"></label>
+<button id="demo">Try sample data</button>
+<div id="setup" hidden><label>Column to predict (numbers only)<select id="target"></select></label><button id="train">Train model</button></div>
+<div id="out" aria-live="polite"></div>
+<form id="form"></form><div id="pred" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
+function parse(t){
+ const rows=[];let row=[],cell="",q=false;t=t.replace(/^\uFEFF/,"");
+ for(let i=0;i<t.length;i++){const c=t[i];
+  if(q){if(c=='"'){if(t[i+1]=='"'){cell+=c;i++}else q=false}else cell+=c}
+  else if(c=='"')q=true;else if(c==","){row.push(cell);cell=""}
+  else if(c=="\n"){row.push(cell);rows.push(row);row=[];cell=""}else if(c!="\r")cell+=c}
+ if(cell||row.length){row.push(cell);rows.push(row)}
+ return rows.filter(r=>r.some(v=>v.trim()));
+}
+const isNum=v=>v.trim()!==""&&isFinite(+v);
+function columns(rows){
+ return rows[0].map((name,j)=>{
+  const v=rows.slice(1).map(r=>(r[j]||"").trim()),full=v.filter(x=>x),u=new Set(full);
+  const num=full.length&&full.filter(isNum).length>=.95*full.length;
+  return {name,j,type:u.size<2?"skip":num?"num":u.size<=20?"cat":"skip"};
+ });
+}
+function train(rows,cols,t){
+ let data=rows.slice(1).filter(r=>isNum(r[t]||""));
+ let seed=42;const rand=()=>(seed=seed*16807%2147483647)/2147483647;
+ for(let i=data.length-1;i>0;i--){const k=Math.floor(rand()*(i+1));[data[i],data[k]]=[data[k],data[i]]}
+ data=data.slice(0,20000);
+ if(data.length<10)throw Error("That column needs at least 10 rows with numbers.");
+ const n=Math.floor(.8*data.length),tr=data.slice(0,n),te=data.slice(n);
+ const mean=a=>a.reduce((s,v)=>s+v,0)/a.length,std=(a,m)=>Math.sqrt(mean(a.map(v=>(v-m)**2)))||1;
+ const feats=cols.filter(c=>c.j!==t&&c.type!="skip").map(c=>{
+  const v=tr.map(r=>(r[c.j]||"").trim());
+  if(c.type=="cat")return {...c,cats:[...new Set(v)].sort()};
+  const s=v.filter(isNum).map(Number).sort((a,b)=>a-b),med=s[s.length>>1]||0;
+  const f=v.map(x=>isNum(x)?+x:med),m=mean(f);
+  return {...c,med,m,sd:std(f,m)};
+ });
+ if(!feats.length)throw Error("No usable feature columns were found.");
+ const enc=get=>feats.flatMap(f=>{const x=get(f).trim();return f.cats?f.cats.slice(1).map(c=>+(x===c)):[((isNum(x)?+x:f.med)-f.m)/f.sd]});
+ const X=tr.map(r=>enc(f=>r[f.j]||"")),y=tr.map(r=>+r[t]),ym=mean(y),ys=std(y,ym),z=y.map(v=>(v-ym)/ys);
+ const p=X[0].length;let w=Array(p).fill(0),b=0,lr=.1,last=Infinity,best=[w,b];
+ for(let e=0;e<600;e++){
+  const g=Array(p).fill(0);let gb=0,loss=0;
+  X.forEach((x,i)=>{let d=b-z[i];for(let k=0;k<p;k++)d+=w[k]*x[k];loss+=d*d;gb+=d;for(let k=0;k<p;k++)g[k]+=d*x[k]});
+  if(!(loss<=last)){[w,b]=best;lr/=2;last=Infinity;continue}
+  last=loss;best=[w,b];
+  w=w.map((v,k)=>v-lr*2*g[k]/n);b-=lr*2*gb/n;
+ }
+ [w,b]=best;
+ const predict=get=>ym+ys*enc(get).reduce((s,v,k)=>s+v*w[k],b);
+ const actual=te.map(r=>+r[t]),err=te.map(r=>(predict(f=>r[f.j]||"")-+r[t])**2),tm=mean(actual);
+ const sse=err.reduce((a,v)=>a+v,0),sst=actual.reduce((a,v)=>a+(v-tm)**2,0);
+ return {feats,predict,n,m:te.length,rmse:Math.sqrt(sse/te.length),base:Math.sqrt(mean(actual.map(v=>(v-ym)**2))),r2:sst?1-sse/sst:NaN};
+}
+let rows,cols,model;
+function load(text){
+ $("out").textContent=$("form").innerHTML=$("pred").textContent="";$("setup").hidden=true;
+ rows=parse(text);
+ if(rows.length<11){$("out").textContent="Use a CSV with a header row and at least 10 data rows.";return}
+ cols=columns(rows);
+ const nums=cols.filter(c=>c.type=="num");
+ if(!nums.length){$("out").textContent="This file has no numeric column to predict.";return}
+ $("target").innerHTML=nums.map(c=>`<option value="${c.j}">${esc(c.name)}</option>`).join("");
+ $("target").value=nums[nums.length-1].j;$("setup").hidden=false;
+}
+$("file").onchange=async e=>{const f=e.target.files[0];if(f)load(await f.text())};
+$("demo").onclick=()=>{let s="hours,attendance,group,score\n";for(let i=0;i<120;i++){const h=1+i*7%10,a=60+i*13%41,g=i%2?"A":"B";s+=`${h},${a},${g},${20+5*h+.3*a+(g=="A"?4:0)+i*11%9-4}\n`}load(s)};
+$("target").onchange=()=>$("out").textContent=$("form").innerHTML=$("pred").textContent="";
+$("train").onclick=()=>{
+ $("out").textContent="Training…";$("form").innerHTML=$("pred").textContent="";
+ setTimeout(()=>{try{
+  model=train(rows,cols,+$("target").value);
+  const skipped=cols.filter(c=>c.type=="skip").map(c=>esc(c.name));
+  $("out").innerHTML=`<h2>Test results</h2><p>Trained on ${model.n} rows, tested on ${model.m}.<br>Model RMSE: <b>${model.rmse.toPrecision(4)}</b><br>Mean baseline RMSE: <b>${model.base.toPrecision(4)}</b><br>R²: <b>${isNaN(model.r2)?"not defined":model.r2.toFixed(3)}</b></p>${model.rmse>=model.base?"<p>The model does no better than guessing the average, so don’t rely on it.</p>":""}${model.r2>.99?"<p>This score is suspiciously high. Check whether a column gives away the answer.</p>":""}${skipped.length?`<p>Columns left out (constant or too many text values): ${skipped.join(", ")}</p>`:""}<h2>Try a prediction</h2>`;
+  $("form").innerHTML=model.feats.map((f,i)=>`<label>${esc(f.name)}${f.cats?`<select name="${i}">${f.cats.map(c=>`<option>${esc(c)}</option>`).join("")}</select>`:`<input type="number" step="any" name="${i}" value="${f.med}">`}</label>`).join("");
+  show();
+ }catch(e){$("out").textContent=e.message}},30);
+};
+function show(){$("pred").textContent="Prediction: "+model.predict(f=>$("form").elements[model.feats.indexOf(f)].value).toPrecision(4)}
+$("form").oninput=show;$("form").onsubmit=e=>e.preventDefault();
+</script>

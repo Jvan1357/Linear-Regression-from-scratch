@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>California house value estimator</title>
+<meta name="claude:search" content="A house value estimator for California census districts, run by a linear regression written from scratch in NumPy. Visitors adjust district features to see the predicted median value and compare model experiments. A regression demo and portfolio project.">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef3f4;--ink:#12303f;--mute:#4f6975;--sea:#0b7285;--pop:#e8590c;--line:#bfd0d6;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f222c;--ink:#e3eef1;--mute:#9bb4be;--sea:#4dc3d4;--pop:#ff8a3d;--line:#2c4754}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f222c;--ink:#e3eef1;--mute:#9bb4be;--sea:#4dc3d4;--pop:#ff8a3d;--line:#2c4754}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif}
+main{max-width:880px;margin:auto;padding:32px 20px}
+h1{font-size:2.3rem;font-weight:800;line-height:1.1;margin:0 0 8px}h2{margin:48px 0 12px;font-size:1.35rem}
+p{max-width:65ch;color:var(--mute)}
+.tool{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px;border-top:4px solid var(--sea);padding-top:20px}
+label{display:block;font-weight:600;margin-bottom:14px}output{float:right;color:var(--sea)}
+input,select{width:100%;accent-color:var(--sea);font:inherit}select{padding:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+#price{font-size:4rem;font-weight:800;color:var(--pop);line-height:1.1}
+.row{display:grid;grid-template-columns:1fr 2fr auto;gap:10px;align-items:center;margin:8px 0;font-size:.9rem}
+.row i{height:12px;background:var(--sea);display:block}
+a{color:var(--sea)}
+</style>
+<main>
+<h1>What is a California district’s median house value?</h1>
+<p>A linear regression I wrote from scratch in NumPy, trained on 1990 census data. These are 1990 dollars for a whole district, not a price for a house today.</p>
+<div class="tool"><div id="form"><label>Area<select id="area"></select></label></div>
+<div aria-live="polite"><div>Estimated median value</div><div id="price"></div><p id="note"></p>
+<p>On unseen test data the model’s root mean squared error is about $65,000, so treat this as a rough estimate.</p></div></div>
+<h2>Which changes improved the model?</h2>
+<p>Validation error for each experiment. Shorter is better.</p><div id="bars"></div>
+<h2>How it works</h2>
+<p>The data is split 70/15/15. Missing values, outlier limits, means and standard deviations come from the training rows only. Batch gradient descent then fits the weights, and the result matches exact least squares. The final test R² is 0.681, with 43.5% lower error than always guessing the training mean.</p>
+<p>Limits: values in the data stop near $500,000, so expensive areas are under-estimated, and a straight-line model misses local effects of location.</p>
+</main>
+<script>
+const M={"lo": [-123.21, 32.68, 4.0, 159.38000000000002, 36.0, 92.0, 32.0, 1.0625, 2.5611294117647057, 0.12225023206957202, 1.5370800808064957], "hi": [-116.31460000000001, 40.59, 52.0, 11012.319999999992, 2207.539999999999, 5808.619999999997, 1945.079999999998, 10.717259999999985, 10.309726953230578, 0.4250660371081492, 5.426336856721827], "mu": [-119.57386910777234, 35.62564269398504, 28.734546964767773, 2582.163874852913, 528.3148266076005, 1405.11676472624, 491.26459472554916, 3.8568893749567255, 5.331481867939064, 0.2129009215704939, 2.9232957688317986], "sd": [1.9736157346578609, 2.116243130414741, 12.600063910535612, 1847.380244205034, 368.6072233343116, 973.0186879740033, 334.3033634129997, 1.8140044875005639, 1.3190378210084293, 0.05504280033947083, 0.7369464508554725], "w": [-63.01533524806383, -64.75145351828974, 14.779068486885308, -4.865390560063059, -9.85467802610366, -11.748508919432172, 31.72349597011375, 77.33295897253869, 16.988291902526008, 24.68997754164538, -20.855450218408187, -31.61184180233667, 23.791145552212356, -11.196734903970608, -0.5747344882379627], "b": 218.83534978407621, "cats": ["<1H OCEAN", "INLAND", "ISLAND", "NEAR BAY", "NEAR OCEAN"], "res": [["Baseline (train mean)", 115.0, -0.0], ["Raw (unscaled)", 128.03, -0.24], ["Standardized", 68.0, 0.65], ["Std + drop capped targets", 68.62, 0.644], ["Std + clip 1-99%", 66.27, 0.668], ["Std + ratio features", 67.61, 0.654], ["Std + ratios + clip", 63.63, 0.694]], "check": [[-122.49, 38.29, 26.0, 1726.0, 289.0, 672.0, 251.0, 3.8], "<1H OCEAN", 225.9624296436501]}, $=id=>document.getElementById(id);
+const areas=[["Los Angeles",-118.3,34.05,"<1H OCEAN"],["San Francisco Bay",-122.42,37.77,"NEAR BAY"],["San Diego coast",-117.2,32.75,"NEAR OCEAN"],["Sacramento",-121.49,38.58,"INLAND"],["Fresno",-119.77,36.75,"INLAND"]];
+$("area").innerHTML=areas.map((a,i)=>`<option value="${i}">${a[0]}</option>`).join("");
+const fields=[["inc","Median household income (1990)",10,120,1,35,v=>"$"+v+",000"],["age","Median house age",1,52,1,29,v=>v+" years"],["rooms","Rooms per household",2,9,.1,5.2,v=>v],["bed","Share of rooms that are bedrooms",.12,.35,.01,.2,v=>Math.round(v*100)+"%"],["ppl","People per household",1.5,5,.1,2.8,v=>v],["hh","Households in district",50,1500,10,410,v=>v]];
+for(const [id,t,min,max,step,val] of fields)$("form").insertAdjacentHTML("beforeend",`<label>${t}<output id="${id}o"></output><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`);
+function predict(x,ocean){
+ const [, , ,r,b,p,h]=x, f=[...x,r/h,b/r,p/h];
+ let y=M.b; f.forEach((v,i)=>y+=M.w[i]*(Math.min(Math.max(v,M.lo[i]),M.hi[i])-M.mu[i])/M.sd[i]);
+ M.cats.slice(1).forEach((c,i)=>{if(c===ocean)y+=M.w[f.length+i]});
+ return y;
+}
+function update(){
+ const v={};for(const f of fields){v[f[0]]=+$(f[0]).value;$(f[0]+"o").textContent=f[6](v[f[0]])}
+ const a=areas[$("area").value], rooms=v.rooms*v.hh;
+ const y=predict([a[1],a[2],v.age,rooms,v.bed*rooms,v.ppl*v.hh,v.hh,v.inc/10],a[3]);
+ $("price").textContent="$"+(Math.round(Math.max(y,0))*1000).toLocaleString("en-US");
+ $("note").textContent=y<15||y>500?"These inputs fall outside what the model handles well.":"";
+}
+$("form").addEventListener("input",update);update();
+const top_=Math.max(...M.res.map(r=>r[1]));
+$("bars").innerHTML=M.res.map(([n,e])=>`<div class="row"><span>${n}</span><span><i style="width:${100*e/top_}%"></i></span><b>$${e.toFixed(1)}k</b></div>`).join("");
+</script>
